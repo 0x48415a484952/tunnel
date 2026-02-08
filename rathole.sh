@@ -94,25 +94,23 @@ download_and_extract_rathole() {
         return 0
     fi
 
-    if [[ "$(uname)" != "Linux" ]]; then
-        echo -e "${RED}Unsupported OS. Linux only.${NC}"
+    [[ "$(uname)" != "Linux" ]] && {
+        echo -e "${RED}Linux only.${NC}"
         exit 1
-    fi
+    }
 
-    # Detect architecture
     case "$(uname -m)" in
         x86_64) ARCH="x86_64" ;;
         aarch64|arm64) ARCH="aarch64" ;;
         armv7l) ARCH="armv7" ;;
         *)
-            echo -e "${RED}Unsupported architecture: $(uname -m)${NC}"
+            echo -e "${RED}Unsupported architecture.${NC}"
             exit 1
             ;;
     esac
 
-    echo -e "${CYAN}Detected architecture: $ARCH${NC}"
+    echo -e "${CYAN}Architecture: $ARCH${NC}"
 
-    # Fetch latest release metadata
     API_URL="https://api.github.com/repos/rathole-org/rathole/releases/latest"
 
     DOWNLOAD_URL=$(curl -sSL "$API_URL" \
@@ -121,32 +119,45 @@ download_and_extract_rathole() {
     CHECKSUM_URL=$(curl -sSL "$API_URL" \
         | jq -r ".assets[] | select(.name | test(\"sha256\")) | .browser_download_url")
 
-    if [[ -z "$DOWNLOAD_URL" || -z "$CHECKSUM_URL" ]]; then
-        echo -e "${RED}Failed to find release assets.${NC}"
-        exit 1
+    FALLBACK_USED=0
+
+    # ───────────────────────── fallback ─────────────────────────
+    if [[ -z "$DOWNLOAD_URL" && "$ARCH" == "x86_64" ]]; then
+        echo -e "${YELLOW}Official asset not found. Using fallback binary.${NC}"
+        FALLBACK_USED=1
+
+        DOWNLOAD_URL="https://github.com/0x48415a484952/tunnel/raw/main/rathole-x86_64-unknown-linux-gnu.zip"
+        CHECKSUM_URL=""  # no checksum provided upstream
     fi
+
+    [[ -z "$DOWNLOAD_URL" ]] && {
+        echo -e "${RED}Failed to find release asset.${NC}"
+        exit 1
+    }
 
     TMP_DIR=$(mktemp -d)
     ZIP_FILE="$TMP_DIR/rathole.zip"
-    CHECKSUM_FILE="$TMP_DIR/sha256.txt"
 
     echo -e "${CYAN}Downloading Rathole...${NC}"
     curl -L --fail -o "$ZIP_FILE" "$DOWNLOAD_URL"
 
-    echo -e "${CYAN}Downloading checksum...${NC}"
-    curl -L --fail -o "$CHECKSUM_FILE" "$CHECKSUM_URL"
+    if [[ "$FALLBACK_USED" -eq 0 && -n "$CHECKSUM_URL" ]]; then
+        CHECKSUM_FILE="$TMP_DIR/sha256.txt"
+        curl -L --fail -o "$CHECKSUM_FILE" "$CHECKSUM_URL"
 
-    echo -e "${CYAN}Verifying checksum...${NC}"
-    EXPECTED_SUM=$(grep "$(basename "$DOWNLOAD_URL")" "$CHECKSUM_FILE" | awk '{print $1}')
-    ACTUAL_SUM=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
+        EXPECTED_SUM=$(grep "$(basename "$DOWNLOAD_URL")" "$CHECKSUM_FILE" | awk '{print $1}')
+        ACTUAL_SUM=$(sha256sum "$ZIP_FILE" | awk '{print $1}')
 
-    if [[ "$EXPECTED_SUM" != "$ACTUAL_SUM" ]]; then
-        echo -e "${RED}Checksum verification failed!${NC}"
-        rm -rf "$TMP_DIR"
-        exit 1
+        [[ "$EXPECTED_SUM" != "$ACTUAL_SUM" ]] && {
+            echo -e "${RED}Checksum verification failed.${NC}"
+            rm -rf "$TMP_DIR"
+            exit 1
+        }
+
+        echo -e "${GREEN}Checksum verified.${NC}"
+    else
+        echo -e "${YELLOW}Checksum skipped (fallback binary).${NC}"
     fi
-
-    echo -e "${GREEN}Checksum verified.${NC}"
 
     mkdir -p "$config_dir"
     unzip -q "$ZIP_FILE" -d "$config_dir"
@@ -154,7 +165,11 @@ download_and_extract_rathole() {
 
     rm -rf "$TMP_DIR"
 
-    echo -e "${GREEN}Rathole installed successfully from official repo.${NC}"
+    if [[ "$FALLBACK_USED" -eq 1 ]]; then
+        echo -e "${YELLOW}Installed using fallback binary.${NC}"
+    else
+        echo -e "${GREEN}Installed from official Rathole repo.${NC}"
+    fi
 }
 
 #Download and extract the Rathole core
